@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<!--
+============================================================================
+AmpSnitch Automotive Diagnostic Monitor - WebBLE Dashboard
+
+Copyright (c) 2026 Michael R.L Schader
+Independent Engineer, Chief Architect of Vibes
+All Rights Reserved.
+
+PROPRIETARY & CONFIDENTIAL.
+Unauthorized copying, distribution, or modification of this file, via any
+medium, is strictly prohibited without express written permission.
+============================================================================
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AmpSnitch Automotive Diagnostics - WebBLE Dashboard</title>
+  <style>
+    :root {
+      --bg-primary: #0a0c10;
+      --bg-panel: #161b22;
+      --border: #30363d;
+      --color-voltage: #ff3333;
+      --color-current: #ffb300;
+      --color-charging: #00e676;
+      --color-accent: #58a6ff;
+      --color-text: #c9d1d9;
+      --color-dim: #8b949e;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; }
+    body { background-color: var(--bg-primary); color: var(--color-text); padding: 16px; min-height: 100vh; }
+
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
+    h1 { font-size: 1.4rem; color: #fff; letter-spacing: 0.5px; }
+    h1 span { color: var(--color-current); }
+
+    .btn { background: #238636; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: 0.2s; }
+    .btn:hover:not(:disabled) { background: #2ea043; }
+    .btn:disabled { background: #30363d; color: #6e7681; cursor: not-allowed; }
+    .btn-danger { background: #da3633; }
+    .btn-danger:hover:not(:disabled) { background: #f85149; }
+    .btn-secondary { background: #21262d; border: 1px solid var(--border); color: #c9d1d9; }
+    .btn-secondary:hover:not(:disabled) { background: #30363d; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    .panel-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; color: var(--color-dim); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+
+    .gauge-value { font-size: 3.2rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .gauge-voltage { color: var(--color-voltage); }
+    .gauge-current { color: var(--color-current); }
+    .gauge-unit { font-size: 1.2rem; font-weight: normal; margin-left: 4px; color: var(--color-dim); }
+
+    .status-badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+    .badge-disconnected { background: #30363d; color: #8b949e; }
+    .badge-connected { background: rgba(35, 134, 54, 0.2); color: #3fb950; border: 1px solid #238636; }
+    .badge-armed { background: rgba(56, 139, 253, 0.2); color: #58a6ff; border: 1px solid #1f6feb; }
+    .badge-alert { background: rgba(248, 81, 73, 0.2); color: #f85149; border: 1px solid #da3633; animation: pulse 1s infinite; }
+
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+    .chart-container { width: 100%; height: 210px; position: relative; background: #0d1117; border-radius: 6px; border: 1px solid var(--border); overflow: hidden; margin-top: 8px; }
+    canvas { width: 100%; height: 100%; display: block; }
+
+    .form-group { margin-bottom: 12px; }
+    label { display: block; font-size: 0.8rem; color: var(--color-dim); margin-bottom: 4px; }
+    input, select { width: 100%; background: #0d1117; border: 1px solid var(--border); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 0.9rem; }
+    input:focus, select:focus { outline: none; border-color: var(--color-accent); }
+
+    .row-flex { display: flex; gap: 8px; align-items: center; }
+    .fault-banner { display: none; background: rgba(248, 81, 73, 0.16); border: 1px solid #da3633; color: #ff7b72; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 0.85rem; font-weight: 600; }
+    .progress-bar-wrap { width: 100%; height: 6px; background: #0d1117; border-radius: 3px; overflow: hidden; margin: 8px 0; display: none; }
+    .progress-bar-fill { height: 100%; width: 0%; background: var(--color-accent); transition: width 0.1s linear; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div>
+      <h1>AMP<span>SNITCH</span> <small style="font-size:0.8rem; color:var(--color-dim); font-weight:normal;">Automotive Parasitic Drain Monitor</small></h1>
+    </div>
+    <div class="row-flex">
+      <span id="connStatus" class="status-badge badge-disconnected">Disconnected</span>
+      <button id="btnConnect" class="btn">Connect WebBLE</button>
+    </div>
+  </header>
+
+  <div id="faultBanner" class="fault-banner"></div>
+
+  <!-- Digital Gauges -->
+  <div class="grid">
+    <div class="panel">
+      <div class="panel-title">
+        <span>DC Bus Voltage</span>
+        <span id="vbatIcon">CMU LiPo: --%</span>
+      </div>
+      <div class="gauge-value gauge-voltage"><span id="valVoltage">--.--</span><span class="gauge-unit">V</span></div>
+      <div style="font-size: 0.8rem; color: var(--color-dim); margin-top: 6px;">
+        12V Battery Health: <span id="vbatHealth" style="color:#fff;">--</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Current Draw</span>
+        <span id="badgeState" class="status-badge badge-disconnected">STANDBY</span>
+      </div>
+      <div class="gauge-value gauge-current" id="currContainer"><span id="valCurrent">---.-</span><span class="gauge-unit" id="currUnit">mA</span></div>
+      <div style="font-size: 0.8rem; color: var(--color-dim); margin-top: 6px;">
+        Trip Limit: <strong id="valThreshDisplay" style="color:var(--color-current);">50 mA</strong> |
+        Shunt: <strong id="valShuntDisplay" style="color:#fff;">0.50 m&Omega;</strong> |
+        Saved Logs: <strong id="valSavedCount" style="color:var(--color-accent);">0 / 6</strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- Realtime / Captured Scope Trace -->
+  <div class="panel" style="margin-bottom: 16px;">
+    <div class="panel-title">
+      <span id="chartTitle">Live Scope Trace (Rolling Window)</span>
+      <div class="row-flex" style="gap:12px;">
+        <button id="btnToggleTraceMode" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; display:none;">Show Live Trace</button>
+        <span style="font-size: 0.75rem;"><span style="color:var(--color-voltage);">&#9632;</span> Voltage (V) &nbsp; <span style="color:var(--color-current);">&#9632;</span> Current (mA)</span>
+      </div>
+    </div>
+    <div class="chart-container">
+      <canvas id="liveChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Configuration & Multi-Event 100 Hz Log Offload -->
+  <div class="grid">
+    <div class="panel">
+      <div class="panel-title">Alert Threshold, Shunt &amp; Arming</div>
+      <div class="form-group">
+        <label for="inputThreshold">Trip Threshold (mA)</label>
+        <div class="row-flex">
+          <input type="number" id="inputThreshold" value="50" min="10" max="50000" step="10">
+          <button id="btnSetThreshold" class="btn btn-secondary" style="white-space: nowrap;" disabled>Save Limit</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="selectShunt">Calibrated Shunt Resistance</label>
+        <select id="selectShunt" disabled>
+          <option value="500" selected>0.50 m&Omega; (Standard 100A Inline)</option>
+          <option value="1000">1.00 m&Omega;</option>
+          <option value="2000">2.00 m&Omega;</option>
+          <option value="250">0.25 m&Omega; (200A Heavy Duty)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="selectArmMode">Arming Strategy</label>
+        <select id="selectArmMode" disabled>
+          <option value="1">Arm Immediately</option>
+          <option value="4">Auto-Sleep (Arm when |I| &lt; 100 mA for 30s)</option>
+          <option value="2">Vehicle Delay (15 Minutes)</option>
+          <option value="3">Vehicle Delay (30 Minutes)</option>
+          <option value="0">Disarmed</option>
+        </select>
+      </div>
+      <div class="row-flex" style="margin-top: 14px;">
+        <button id="btnArmToggle" class="btn" style="flex:1;" disabled>Apply &amp; Arm Monitor</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">120-Second 100 Hz Multi-Event Capture (6 Slots)</div>
+      <p style="font-size: 0.85rem; color: var(--color-dim); margin-bottom: 10px;">
+        Preserves up to 6 distinct 120s wakeups (5s pre-trigger + 115s post-trigger @ 10 ms, hardware AVG=4 + &lt;1 ms alert latch).
+      </p>
+      <div class="form-group">
+        <label for="selectLogSlot">Wakeup Event Slot to Offload</label>
+        <select id="selectLogSlot" disabled>
+          <option value="255">Latest Saved Wakeup Event</option>
+          <option value="0">Slot 1 (First Overnight Wakeup)</option>
+          <option value="1">Slot 2</option>
+          <option value="2">Slot 3</option>
+          <option value="3">Slot 4</option>
+          <option value="4">Slot 5</option>
+          <option value="5">Slot 6</option>
+        </select>
+      </div>
+      <div class="row-flex" style="margin-bottom: 10px;">
+        <button id="btnDownloadLog" class="btn btn-secondary" style="flex:1;" disabled>Offload Flash Log</button>
+        <button id="btnClearLog" class="btn btn-danger" disabled>Erase Flash</button>
+      </div>
+      <div id="offloadProgressWrap" class="progress-bar-wrap">
+        <div id="offloadProgressFill" class="progress-bar-fill"></div>
+      </div>
+      <div id="logStatus" style="font-size: 0.8rem; color: var(--color-dim);">Status: Connect WebBLE to manage logs</div>
+      <button id="btnExportCsv" class="btn btn-secondary" style="width: 100%; margin-top: 10px;" disabled>Export 120s CSV</button>
+    </div>
+  </div>
+
+  <script>
+    const SERVICE_UUID   = "04630000-6e69-7463-6800-616d70736e69";
+    const CHAR_TELEMETRY = "04630001-6e69-7463-6800-616d70736e69";
+    const CHAR_CONFIG    = "04630002-6e69-7463-6800-616d70736e69";
+    const CHAR_LOG_DATA  = "04630003-6e69-7463-6800-616d70736e69";
+
+    const BLE_CMD_SET_CONFIG   = 0x01;
+    const BLE_CMD_START_STREAM = 0x02;
+    const BLE_CMD_CLEAR_LOGS   = 0x03;
+    const BLE_CMD_ABORT_STREAM = 0x04;
+
+    const LOG_HEADER_MAGIC_V2  = 0x41534C32;
+    const LOG_HEADER_BYTES     = 64;
+    const LOG_SAMPLE_BYTES     = 6;
+
+    let bleDevice = null;
+    let telemetryChar = null;
+    let configChar = null;
+    let logDataChar = null;
+
+    let liveArmedState = false;
+    let liveArmMode = 0;
+    let liveThreshold_mA = 50;
+    let liveShunt_uOhm = 500;
+    let configSyncedOnce = false;
+
+    // Log Offload State
+    let rxBuffer = new Uint8Array(0);
+    let rxBytesReceived = 0;
+    let rxExpectedBytes = 0;
+    let parsedCapture = null;
+    let showingCapturedTrace = false;
+
+    // Rolling live waveform buffer
+    const MAX_POINTS = 150;
+    const historyVoltage = new Array(MAX_POINTS).fill(12.6);
+    const historyCurrent = new Array(MAX_POINTS).fill(0.0);
+
+    const canvas = document.getElementById("liveChart");
+    const ctx = canvas.getContext("2d");
+
+    function resizeCanvas() {
+      canvas.width = canvas.parentElement.clientWidth;
+      canvas.height = canvas.parentElement.clientHeight;
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    // IEEE 802.3 CRC32 verification matching FastLogger::computeCrc32
+    function computeCrc32(bytes, len) {
+      let crc = 0xFFFFFFFF;
+      for (let i = 0; i < len; i++) {
+        crc ^= bytes[i];
+        for (let b = 0; b < 8; b++) {
+          crc = (crc >>> 1) ^ (0xEDB88320 & (-(crc & 1)));
+        }
+      }
+      return (~crc) >>> 0;
+    }
+
+    function drawChart() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "#21262d";
+      ctx.lineWidth = 1;
+      for (let y = 0; y < canvas.height; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+      }
+
+      if (showingCapturedTrace && parsedCapture && parsedCapture.samples.length > 1) {
+        const samples = parsedCapture.samples;
+        const n = samples.length;
+        const maxCurr = Math.max(500, parsedCapture.peakAbs_mA * 1.1);
+
+        // Pre-trigger marker line
+        if (parsedCapture.preTriggerSamples > 0 && parsedCapture.preTriggerSamples < n) {
+          const trigX = (parsedCapture.preTriggerSamples / (n - 1)) * canvas.width;
+          ctx.strokeStyle = "rgba(248, 81, 73, 0.7)";
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(trigX, 0);
+          ctx.lineTo(trigX, canvas.height);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Decimate smoothly across pixel columns
+        const cols = Math.min(n, Math.max(200, canvas.width));
+        const stepX = canvas.width / (cols - 1);
+
+        ctx.strokeStyle = "#ff3333";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        for (let c = 0; c < cols; c++) {
+          const idx = Math.min(n - 1, Math.floor((c * n) / cols));
+          const v = samples[idx].v_V;
+          const y = canvas.height * 0.44 - ((v - 9.5) / 5.5) * (canvas.height * 0.38);
+          if (c === 0) ctx.moveTo(0, y);
+          else ctx.lineTo(c * stepX, y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = "#ffb300";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        for (let c = 0; c < cols; c++) {
+          const idx = Math.min(n - 1, Math.floor((c * n) / cols));
+          const i_mA = Math.max(0, Math.abs(samples[idx].i_mA));
+          const y = canvas.height * 0.95 - (Math.min(i_mA, maxCurr) / maxCurr) * (canvas.height * 0.45);
+          if (c === 0) ctx.moveTo(0, y);
+          else ctx.lineTo(c * stepX, y);
+        }
+        ctx.stroke();
+      } else {
+        const step = canvas.width / (MAX_POINTS - 1);
+        let peakLive = 500;
+        for (let i = 0; i < MAX_POINTS; i++) {
+          if (Math.abs(historyCurrent[i]) > peakLive) peakLive = Math.abs(historyCurrent[i]) * 1.15;
+        }
+
+        ctx.strokeStyle = "#ff3333";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < MAX_POINTS; i++) {
+          const v = historyVoltage[i];
+          const y = canvas.height * 0.45 - ((v - 10.0) / 5.0) * (canvas.height * 0.4);
+          if (i === 0) ctx.moveTo(0, y);
+          else ctx.lineTo(i * step, y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = "#ffb300";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < MAX_POINTS; i++) {
+          const c = Math.max(0, Math.abs(historyCurrent[i]));
+          const y = canvas.height * 0.95 - (Math.min(c, peakLive) / peakLive) * (canvas.height * 0.45);
+          if (i === 0) ctx.moveTo(0, y);
+          else ctx.lineTo(i * step, y);
+        }
+        ctx.stroke();
+      }
+
+      requestAnimationFrame(drawChart);
+    }
+    requestAnimationFrame(drawChart);
+
+    function setControlsEnabled(enabled) {
+      document.getElementById("btnSetThreshold").disabled = !enabled;
+      document.getElementById("selectShunt").disabled = !enabled;
+      document.getElementById("selectArmMode").disabled = !enabled;
+      document.getElementById("btnArmToggle").disabled = !enabled;
+      document.getElementById("selectLogSlot").disabled = !enabled;
+      document.getElementById("btnDownloadLog").disabled = !enabled;
+      document.getElementById("btnClearLog").disabled = !enabled;
+    }
+
+    async function sendBleCommand(cmdOp, paramByte, shunt_uOhm, threshold_mA) {
+      if (!configChar) return;
+      const buf = new ArrayBuffer(8);
+      const dv = new DataView(buf);
+      dv.setUint8(0, cmdOp);
+      dv.setUint8(1, paramByte);
+      dv.setUint16(2, shunt_uOhm, true);
+      dv.setUint32(4, threshold_mA, true);
+      await configChar.writeValue(buf);
+    }
+
+    function onDisconnected() {
+      setControlsEnabled(false);
+      configSyncedOnce = false;
+      document.getElementById("connStatus").textContent = "Disconnected";
+      document.getElementById("connStatus").className = "status-badge badge-disconnected";
+      document.getElementById("btnConnect").textContent = "Connect WebBLE";
+      document.getElementById("badgeState").textContent = "STANDBY";
+      document.getElementById("badgeState").className = "status-badge badge-disconnected";
+    }
+
+    function checkWebBleSupport() {
+      if (!navigator.bluetooth) {
+        const banner = document.getElementById("faultBanner");
+        banner.style.display = "block";
+        banner.textContent = "WebBLE unavailable: Use Chrome or Edge via http://localhost:8080 (not file://) — run ./web/serve_dashboard.sh. On Linux Chrome, enable chrome://flags/#enable-experimental-web-platform-features.";
+        document.getElementById("btnConnect").disabled = true;
+        document.getElementById("logStatus").textContent = "Status: WebBLE API not available in this browser/context.";
+        return false;
+      }
+      return true;
+    }
+    checkWebBleSupport();
+
+    // Connect / Disconnect WebBLE
+    document.getElementById("btnConnect").addEventListener("click", async () => {
+      if (!checkWebBleSupport()) return;
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+        return;
+      }
+      try {
+        document.getElementById("connStatus").textContent = "Connecting...";
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "AmpSnitch" }],
+          optionalServices: [SERVICE_UUID]
+        });
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        telemetryChar = await service.getCharacteristic(CHAR_TELEMETRY);
+        configChar    = await service.getCharacteristic(CHAR_CONFIG);
+        logDataChar   = await service.getCharacteristic(CHAR_LOG_DATA);
+
+        await telemetryChar.startNotifications();
+        telemetryChar.addEventListener("characteristicvaluechanged", handleTelemetry);
+
+        await logDataChar.startNotifications();
+        logDataChar.addEventListener("characteristicvaluechanged", handleLogDataChunk);
+
+        setControlsEnabled(true);
+        document.getElementById("connStatus").textContent = "Connected";
+        document.getElementById("connStatus").className = "status-badge badge-connected";
+        document.getElementById("btnConnect").textContent = "Disconnect";
+        document.getElementById("logStatus").textContent = "Status: Connected & ready";
+      } catch (err) {
+        console.error("BLE Error:", err);
+        document.getElementById("logStatus").textContent = `Status: WebBLE error — ${err.message || err}`;
+        onDisconnected();
+      }
+    });
+
+    // Save Threshold & Shunt Limit
+    document.getElementById("btnSetThreshold").addEventListener("click", async () => {
+      const thresh = Math.max(10, Math.min(50000, parseInt(document.getElementById("inputThreshold").value, 10) || 50));
+      const shunt  = parseInt(document.getElementById("selectShunt").value, 10) || 500;
+      const mode   = parseInt(document.getElementById("selectArmMode").value, 10);
+      await sendBleCommand(BLE_CMD_SET_CONFIG, mode, shunt, thresh);
+    });
+
+    // Shunt Resistance Dropdown
+    document.getElementById("selectShunt").addEventListener("change", async () => {
+      const thresh = Math.max(10, parseInt(document.getElementById("inputThreshold").value, 10) || liveThreshold_mA);
+      const shunt  = parseInt(document.getElementById("selectShunt").value, 10) || 500;
+      await sendBleCommand(BLE_CMD_SET_CONFIG, liveArmMode, shunt, thresh);
+    });
+
+    // Arming Strategy Dropdown
+    document.getElementById("selectArmMode").addEventListener("change", async (e) => {
+      const mode   = parseInt(e.target.value, 10);
+      const thresh = Math.max(10, parseInt(document.getElementById("inputThreshold").value, 10) || liveThreshold_mA);
+      const shunt  = parseInt(document.getElementById("selectShunt").value, 10) || liveShunt_uOhm;
+      await sendBleCommand(BLE_CMD_SET_CONFIG, mode, shunt, thresh);
+    });
+
+    // Arm / Disarm Toggle Button
+    document.getElementById("btnArmToggle").addEventListener("click", async () => {
+      const thresh = Math.max(10, parseInt(document.getElementById("inputThreshold").value, 10) || liveThreshold_mA);
+      const shunt  = parseInt(document.getElementById("selectShunt").value, 10) || liveShunt_uOhm;
+      if (liveArmedState || liveArmMode !== 0) {
+        document.getElementById("selectArmMode").value = "0";
+        await sendBleCommand(BLE_CMD_SET_CONFIG, 0, shunt, thresh);
+      } else {
+        const chosen = parseInt(document.getElementById("selectArmMode").value, 10);
+        const targetMode = (chosen === 0) ? 1 : chosen;
+        document.getElementById("selectArmMode").value = String(targetMode);
+        await sendBleCommand(BLE_CMD_SET_CONFIG, targetMode, shunt, thresh);
+      }
+    });
+
+    // Offload Flash Log
+    document.getElementById("btnDownloadLog").addEventListener("click", async () => {
+      const slot = parseInt(document.getElementById("selectLogSlot").value, 10);
+      rxBuffer = new Uint8Array(96 * 1024);
+      rxBytesReceived = 0;
+      rxExpectedBytes = 0;
+      document.getElementById("offloadProgressWrap").style.display = "block";
+      document.getElementById("offloadProgressFill").style.width = "0%";
+      document.getElementById("logStatus").textContent = "Status: Requesting flash slot stream...";
+      await sendBleCommand(BLE_CMD_START_STREAM, slot & 0xFF, 0, 0);
+    });
+
+    // Erase Flash Logs
+    document.getElementById("btnClearLog").addEventListener("click", async () => {
+      if (!confirm("Erase all 6 wakeup capture slots on the CMU?")) return;
+      await sendBleCommand(BLE_CMD_CLEAR_LOGS, 0, 0, 0);
+      parsedCapture = null;
+      showingCapturedTrace = false;
+      document.getElementById("btnExportCsv").disabled = true;
+      document.getElementById("btnToggleTraceMode").style.display = "none";
+      document.getElementById("chartTitle").textContent = "Live Scope Trace (Rolling Window)";
+      document.getElementById("logStatus").textContent = "Status: All flash capture slots erased.";
+    });
+
+    // Toggle Live vs Offloaded Waveform View
+    document.getElementById("btnToggleTraceMode").addEventListener("click", () => {
+      if (!parsedCapture) return;
+      showingCapturedTrace = !showingCapturedTrace;
+      document.getElementById("btnToggleTraceMode").textContent = showingCapturedTrace ? "Show Live Trace" : "Show Captured Event";
+      document.getElementById("chartTitle").textContent = showingCapturedTrace
+        ? `Captured Wakeup Event #${parsedCapture.eventSeqId} (Slot ${parsedCapture.slotIndex + 1}, ${parsedCapture.samples.length} pts @ ${parsedCapture.sampleRateHz} Hz)`
+        : "Live Scope Trace (Rolling Window)";
+    });
+
+    // Export 120s CSV
+    document.getElementById("btnExportCsv").addEventListener("click", () => {
+      if (!parsedCapture) return;
+      const lines = [
+        `# AmpSnitch Forensic Parasitic Drain Capture`,
+        `# EventSeqId=${parsedCapture.eventSeqId},Slot=${parsedCapture.slotIndex + 1},SampleRateHz=${parsedCapture.sampleRateHz},PreTriggerSamples=${parsedCapture.preTriggerSamples},TripThreshold_mA=${parsedCapture.tripThreshold_mA},Shunt_Ohm=${parsedCapture.shuntResistance.toFixed(5)}`,
+        `time_rel_s,sample_index,phase,voltage_V,current_mA,current_uA`
+      ];
+      const dt = 1.0 / parsedCapture.sampleRateHz;
+      for (let i = 0; i < parsedCapture.samples.length; i++) {
+        const s = parsedCapture.samples[i];
+        const tRel = ((i - parsedCapture.preTriggerSamples) * dt).toFixed(3);
+        const phase = (i < parsedCapture.preTriggerSamples) ? "PRE" : "POST";
+        lines.push(`${tRel},${i},${phase},${s.v_V.toFixed(3)},${s.i_mA.toFixed(3)},${s.i_uA}`);
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ampsnitch_event${parsedCapture.eventSeqId}_slot${parsedCapture.slotIndex + 1}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function handleLogDataChunk(event) {
+      const dv = event.target.value;
+      if (dv.byteLength < 4) return;
+
+      const offset = dv.getUint32(0, true);
+
+      // Check for 12-byte EOF verification packet [0xFFFFFFFF, totalBytes, crc32]
+      if (offset === 0xFFFFFFFF && dv.byteLength >= 12) {
+        const totalBytes = dv.getUint32(4, true);
+        const expectedCrc = dv.getUint32(8, true);
+        document.getElementById("offloadProgressWrap").style.display = "none";
+
+        if (totalBytes === 0) {
+          document.getElementById("logStatus").textContent = "Status: Selected slot is empty.";
+          return;
+        }
+        if (rxBytesReceived < totalBytes) {
+          document.getElementById("logStatus").textContent = `Status: Incomplete transfer (${rxBytesReceived}/${totalBytes} B) — please retry.`;
+          return;
+        }
+        const actualCrc = computeCrc32(rxBuffer, totalBytes);
+        if (actualCrc !== expectedCrc) {
+          document.getElementById("logStatus").textContent = `Status: CRC32 mismatch (0x${actualCrc.toString(16)} != 0x${expectedCrc.toString(16)})!`;
+          return;
+        }
+
+        parseVerifiedLogBuffer(totalBytes);
+        return;
+      }
+
+      const chunkLen = dv.byteLength - 4;
+      if (offset + chunkLen > rxBuffer.length) {
+        const grown = new Uint8Array((offset + chunkLen) * 2);
+        grown.set(rxBuffer);
+        rxBuffer = grown;
+      }
+
+      const src = new Uint8Array(dv.buffer, dv.byteOffset + 4, chunkLen);
+      rxBuffer.set(src, offset);
+      rxBytesReceived = Math.max(rxBytesReceived, offset + chunkLen);
+
+      if (offset === 0 && rxBytesReceived >= LOG_HEADER_BYTES) {
+        const hdrDv = new DataView(rxBuffer.buffer, 0, LOG_HEADER_BYTES);
+        if (hdrDv.getUint32(0, true) === LOG_HEADER_MAGIC_V2) {
+          const totalSamples = hdrDv.getUint32(16, true);
+          rxExpectedBytes = LOG_HEADER_BYTES + (totalSamples * LOG_SAMPLE_BYTES);
+        }
+      }
+
+      if (rxExpectedBytes > 0) {
+        const pct = Math.min(100, Math.round((rxBytesReceived * 100) / rxExpectedBytes));
+        document.getElementById("offloadProgressFill").style.width = `${pct}%`;
+        document.getElementById("logStatus").textContent = `Status: Offloading ${pct}% (${(rxBytesReceived / 1024).toFixed(1)} / ${(rxExpectedBytes / 1024).toFixed(1)} KB)...`;
+      }
+    }
+
+    function parseVerifiedLogBuffer(totalBytes) {
+      if (totalBytes < LOG_HEADER_BYTES) return;
+      const hdr = new DataView(rxBuffer.buffer, 0, LOG_HEADER_BYTES);
+      const magic = hdr.getUint32(0, true);
+      if (magic !== LOG_HEADER_MAGIC_V2) {
+        document.getElementById("logStatus").textContent = "Status: Unrecognized log header format.";
+        return;
+      }
+
+      const slotIndex         = hdr.getUint8(6);
+      const eventSeqId        = hdr.getUint32(8, true);
+      const sampleRateHz      = hdr.getUint32(12, true);
+      const targetSamples     = hdr.getUint32(16, true);
+      const preTriggerSamples = hdr.getUint32(20, true);
+      const tripThreshold_mA  = hdr.getUint32(24, true);
+      const shuntResistance   = hdr.getFloat32(32, true);
+
+      const availSamples = Math.floor((totalBytes - LOG_HEADER_BYTES) / LOG_SAMPLE_BYTES);
+      const count = Math.min(targetSamples, availSamples);
+      const samples = new Array(count);
+
+      let peakAbs_mA = 0;
+      let minV = 99.0;
+      const body = new DataView(rxBuffer.buffer, LOG_HEADER_BYTES, count * LOG_SAMPLE_BYTES);
+      for (let i = 0; i < count; i++) {
+        const v_mV = body.getUint16(i * 6, true);
+        const i_uA = body.getInt32(i * 6 + 2, true);
+        const v_V  = v_mV / 1000.0;
+        const i_mA = i_uA / 1000.0;
+        if (Math.abs(i_mA) > peakAbs_mA) peakAbs_mA = Math.abs(i_mA);
+        if (v_V < minV) minV = v_V;
+        samples[i] = { v_V, i_mA, i_uA };
+      }
+
+      parsedCapture = {
+        slotIndex,
+        eventSeqId,
+        sampleRateHz,
+        preTriggerSamples,
+        tripThreshold_mA,
+        shuntResistance,
+        peakAbs_mA,
+        minV,
+        samples
+      };
+
+      showingCapturedTrace = true;
+      document.getElementById("btnExportCsv").disabled = false;
+      const toggleBtn = document.getElementById("btnToggleTraceMode");
+      toggleBtn.style.display = "inline-block";
+      toggleBtn.textContent = "Show Live Trace";
+      document.getElementById("chartTitle").textContent =
+        `Captured Wakeup Event #${eventSeqId} (Slot ${slotIndex + 1}, ${count} pts @ ${sampleRateHz} Hz)`;
+
+      const peakStr = (peakAbs_mA >= 1000) ? `${(peakAbs_mA / 1000).toFixed(2)} A` : `${peakAbs_mA.toFixed(1)} mA`;
+      document.getElementById("logStatus").textContent =
+        `Verified CRC32! Event #${eventSeqId} (Slot ${slotIndex + 1}): ${(count / sampleRateHz).toFixed(1)}s, Peak ${peakStr}, Min ${minV.toFixed(2)}V`;
+    }
+
+    function handleTelemetry(event) {
+      const dv = event.target.value;
+      if (dv.byteLength < 10) return;
+
+      const v_mV    = dv.getUint16(0, true);
+      const i_uA    = dv.getInt32(2, true);
+      const battPct = dv.getUint8(6);
+      const flags   = dv.getUint8(7);
+      const progress = dv.getUint8(8);
+      const faults  = dv.getUint8(9);
+
+      if (dv.byteLength >= 20) {
+        const savedCount = dv.getUint8(10);
+        liveArmMode      = dv.getUint8(11);
+        liveThreshold_mA = dv.getUint32(12, true);
+        liveShunt_uOhm   = dv.getUint16(16, true);
+        const totalTrips = dv.getUint16(18, true);
+
+        document.getElementById("valThreshDisplay").textContent = `${liveThreshold_mA} mA`;
+        document.getElementById("valShuntDisplay").innerHTML = `${(liveShunt_uOhm / 1000.0).toFixed(2)} m&Omega;`;
+        document.getElementById("valSavedCount").textContent =
+          (totalTrips > savedCount) ? `${savedCount} / 6 (${totalTrips} trips)` : `${savedCount} / 6`;
+
+        if (!configSyncedOnce) {
+          configSyncedOnce = true;
+          document.getElementById("inputThreshold").value = liveThreshold_mA;
+          document.getElementById("selectShunt").value = String(liveShunt_uOhm);
+          document.getElementById("selectArmMode").value = String(liveArmMode);
+        }
+      }
+
+      // Fault Banner
+      const faultMsgs = [];
+      if (faults & (1 << 0)) faultMsgs.push("INA228 Shunt Sensor Disconnected");
+      if (faults & (1 << 1)) faultMsgs.push("Shunt ADC Rail Saturated (Overcurrent Surge)");
+      if (faults & (1 << 7)) faultMsgs.push("Inline Shunt Polarity Reversed (Negative Draw w/ Engine Off)");
+      if (faults & (1 << 6)) faultMsgs.push("Vehicle 12V Battery Critical (< 10.5V or Sense Lead Detached)");
+      if (faults & (1 << 4)) faultMsgs.push("CMU Internal LiPo Low (< 15%)");
+
+      const banner = document.getElementById("faultBanner");
+      if (faultMsgs.length > 0) {
+        banner.style.display = "block";
+        banner.textContent = "FAULT ACTIVE: " + faultMsgs.join(" | ");
+      } else {
+        banner.style.display = "none";
+      }
+
+      const voltsNum = v_mV / 1000.0;
+      const volts = voltsNum.toFixed(2);
+      const curr_mA = i_uA / 1000.0;
+
+      document.getElementById("valVoltage").textContent = volts;
+      document.getElementById("vbatIcon").textContent = `CMU LiPo: ${battPct}%${(flags & (1 << 5)) ? " (USB)" : ""}`;
+
+      if (voltsNum >= 12.6) document.getElementById("vbatHealth").textContent = "Full (100%)";
+      else if (voltsNum >= 12.4) document.getElementById("vbatHealth").textContent = "Good (75%)";
+      else if (voltsNum >= 12.2) document.getElementById("vbatHealth").textContent = "Fair (50%)";
+      else document.getElementById("vbatHealth").textContent = "Discharged (<25%)";
+
+      if (Math.abs(curr_mA) >= 1000) {
+        document.getElementById("valCurrent").textContent = (curr_mA / 1000.0).toFixed(2);
+        document.getElementById("currUnit").textContent = "A";
+      } else {
+        document.getElementById("valCurrent").textContent = curr_mA.toFixed(1);
+        document.getElementById("currUnit").textContent = "mA";
+      }
+
+      if (curr_mA < -1.0 && voltsNum >= 13.1) {
+        document.getElementById("currContainer").style.color = "var(--color-charging)";
+      } else {
+        document.getElementById("currContainer").style.color = "var(--color-current)";
+      }
+
+      liveArmedState = (flags & (1 << 2)) !== 0;
+      const isRecording = (flags & (1 << 1)) !== 0;
+      const badge = document.getElementById("badgeState");
+      const armBtn = document.getElementById("btnArmToggle");
+
+      if (isRecording) {
+        badge.textContent = `RECORDING (${progress}%)`;
+        badge.className = "status-badge badge-alert";
+      } else if (liveArmedState) {
+        badge.textContent = "ARMED";
+        badge.className = "status-badge badge-armed";
+      } else if (liveArmMode !== 0) {
+        badge.textContent = "ARMING...";
+        badge.className = "status-badge badge-armed";
+      } else {
+        badge.textContent = "DISARMED";
+        badge.className = "status-badge badge-connected";
+      }
+
+      if (liveArmedState || liveArmMode !== 0) {
+        armBtn.textContent = "Disarm Monitor";
+        armBtn.className = "btn btn-danger";
+      } else {
+        armBtn.textContent = "Apply & Arm Monitor";
+        armBtn.className = "btn";
+      }
+
+      historyVoltage.shift();
+      historyVoltage.push(voltsNum);
+      historyCurrent.shift();
+      historyCurrent.push(curr_mA);
+    }
+  </script>
+</body>
+</html>
